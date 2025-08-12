@@ -1,0 +1,7 @@
+[package]
+name = "tok_trainer"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+minbpe = "0.1.0"
