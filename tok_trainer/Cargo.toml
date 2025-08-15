@@ -4,4 +4,4 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-minbpe = "0.1.0"
+minbpe = { git = "https://github.com/SingularityT3/minbpe-rs.git"}

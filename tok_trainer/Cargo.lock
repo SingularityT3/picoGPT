@@ -80,8 +80,7 @@ checksum = "32a282da65faaf38286cf3be983213fcf1d2e2a58700e808f83f4ea9a4804bc0"
 [[package]]
 name = "minbpe"
 version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e58958dd1d09eb07ad398daabcbbaa628c39a4d11ac166f5d77dcb6726360867"
+source = "git+https://github.com/SingularityT3/minbpe-rs.git#479bab402d568d82e4daf69febe7ecd8769b2067"
 dependencies = [
  "base64",
  "fancy-regex",
