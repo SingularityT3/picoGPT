@@ -1,0 +1,185 @@
+import os
+import random
+import json
+
+import torch
+from torch import nn
+from torchinfo import summary
+import model
+
+import tqdm
+import matplotlib.pyplot as plt
+import numpy as np
+
+DISP_INTERVAL = 200
+
+class Trainer:
+    def __init__(self, model: nn.Module, train_data: torch.Tensor, test_data: torch.Tensor) -> None:
+        self.model = model
+        self.train_data = train_data
+        self.test_data = test_data
+        self.device = next(self.model.parameters()).device
+
+        self.loss_fn = nn.CrossEntropyLoss()
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=0.001)
+        self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(self.optimizer)
+        self.scaler = torch.amp.grad_scaler.GradScaler(device) # type: ignore
+
+        self.iters = 0
+        self.train_loss_history = []
+        self.test_loss_history = []
+
+    def save(self, path: str) -> None:
+        torch.save(self.model.state_dict(), path + ".pth")
+        with open(path + "_stats.json", "w") as f:
+            json.dump(
+                {
+                    "iters": self.iters,
+                    "train_loss_hist": self.train_loss_history,
+                    "test_loss_hist": self.test_loss_history
+                },
+                f
+            )
+
+    def load(self, path: str) -> None:
+        self.model.load_state_dict(torch.load(path + ".pth", map_location=self.device))
+        with open(path + "_stats.json", "r") as f:
+            stats = json.load(f)
+            self.iters = stats["iters"]
+            self.train_loss_history = stats["train_loss_hist"]
+            self.test_loss_history = stats["test_loss_hist"]
+
+    def test(self, context: int, batch_size: int) -> float:
+        self.model.eval()
+        total_loss = 0.0
+        total_tokens = 0
+
+        iter_step = context * batch_size
+        num_iters = (len(self.test_data) + iter_step - 1) // iter_step
+        last_idx = batch_size * (len(self.test_data) // batch_size)
+
+        with torch.no_grad():
+            for i in range(num_iters):
+                seq = self.test_data[(i * iter_step):min((i + 1) * iter_step, last_idx)].reshape(batch_size, -1)
+
+                with torch.autocast(str(self.device)):
+                    logits = self.model(seq[:, :-1])
+                    loss = self.loss_fn(logits.reshape(-1, vocab_len), seq[:, 1:].reshape(-1))
+                
+                tokens_in_batch = seq.numel() - batch_size
+                total_loss += loss.item() * tokens_in_batch
+                total_tokens += tokens_in_batch
+        
+        return total_loss / total_tokens
+
+
+    def train(self, iters: int, batch_size: int, accum_steps: int, min_ctx: int, max_ctx: int):
+        last_idx = len(self.train_data) - max_ctx - 2
+
+        self.model.train()
+        cum_loss = 0.0
+        self.optimizer.zero_grad()
+
+        disp_interval = DISP_INTERVAL * accum_steps
+        pbar = tqdm.trange(1, iters * accum_steps + 1)
+        for i in pbar:
+            context = random.randint(min_ctx, max_ctx)
+            idx = torch.randint(0, last_idx, (batch_size,), device=device)
+            seq = torch.stack([self.train_data[x:x+context+1] for x in idx]).to(device)
+            
+            with torch.autocast(str(self.device)):
+                logits = self.model(seq[:, :-1])
+                loss = self.loss_fn(logits.reshape(-1, vocab_len), seq[:, 1:].reshape(-1))
+                scaled_loss = loss / accum_steps
+
+            self.scaler.scale(scaled_loss).backward()
+            cum_loss += loss.item()
+
+            if i % accum_steps == 0:
+                self.scaler.step(self.optimizer)
+                self.scaler.update()
+                self.optimizer.zero_grad()
+                self.iters += 1
+
+            if i % disp_interval == 0:
+                test_loss = self.test(max_ctx, batch_size)
+                self.test_loss_history.append(test_loss)
+                self.model.train()
+
+                train_loss = cum_loss / disp_interval
+                self.train_loss_history.append(train_loss)
+
+                pbar.write(f"Iteration {self.iters} - Train Loss: {train_loss:.4f} - Validation Loss: {test_loss:.4f}")
+                self.scheduler.step(test_loss)
+                cum_loss = 0.0
+
+    def plot_loss(self, out_path: str) -> None:
+        x = list(range(DISP_INTERVAL, self.iters + 1, DISP_INTERVAL))
+        plt.subplot(1, 2, 1)
+        plt.plot(x, self.train_loss_history)
+        plt.title("Train Loss")
+        plt.xlabel("Iterations")
+        plt.ylabel("Loss")
+
+        plt.subplot(1, 2, 2)
+        plt.plot(x, self.test_loss_history)
+        plt.title("Validation Loss")
+        plt.xlabel("Iterations")
+        plt.ylabel("Loss")
+
+        plt.tight_layout()
+        plt.savefig(out_path)
+
+
+def load_data(path: str) -> str:
+    with open(path, "r") as f:
+        data = f.read()
+    return data
+
+
+if __name__ == "__main__":
+    device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else torch.device("cpu")
+    print("Using device:", device)
+
+    print("Loading tokenizer")
+    tokenizer, vocab_len = model.load_tokenizer("tokenizer/tok2k.model")
+
+    print("Loading dataset")
+    if os.path.exists("input.bin"):
+        print("Pre-encoded dataset found")
+        data = np.fromfile("input.bin", dtype=np.int32)
+        data = torch.from_numpy(data).to(device).long()
+    else:
+        data = load_data("input.txt")
+
+        print("Encoding dataset")
+        data = torch.tensor(tokenizer.encode(data, allowed_special="all"), device=device)
+    print(f"Loaded {len(data)} tokens")
+
+    split_idx = int(0.96 * len(data))
+    train_data, test_data = data[:split_idx], data[split_idx:]
+
+    pico_gpt = model.PicoGPT(
+        tokenizer=tokenizer,
+        vocab_size=vocab_len,
+        d_model=512,
+        d_ff=1024,
+        n_heads=8,
+        num_blocks=2,
+        max_len=1000
+    ).to(device)
+    print("\nModel Summary")
+    summary(pico_gpt)
+    print()
+
+    trainer = Trainer(pico_gpt, train_data, test_data)
+
+    if os.path.exists("models/picoGPT.pth"):
+        trainer.load("models/picoGPT")
+        print("Loaded existing model")
+
+    print("Starting training")
+    trainer.train(2000, 64, 1, 120, 200)
+
+    trainer.save("models/picoGPT")
+    trainer.plot_loss("models/loss_history.png")
