@@ -115,20 +115,15 @@ class Trainer:
 
     def plot_loss(self, out_path: str) -> None:
         x = list(range(DISP_INTERVAL, self.iters + 1, DISP_INTERVAL))
-        plt.subplot(1, 2, 1)
-        plt.plot(x, self.train_loss_history)
-        plt.title("Train Loss")
+        plt.plot(x, self.train_loss_history, label="Train")
+        plt.plot(x, self.test_loss_history, label="Test")
+
+        plt.title("Loss History")
         plt.xlabel("Iterations")
         plt.ylabel("Loss")
+        plt.legend()
 
-        plt.subplot(1, 2, 2)
-        plt.plot(x, self.test_loss_history)
-        plt.title("Validation Loss")
-        plt.xlabel("Iterations")
-        plt.ylabel("Loss")
-
-        plt.tight_layout()
-        plt.savefig(out_path)
+        plt.savefig(out_path, dpi=300)
 
 
 def load_data(path: str) -> str:
