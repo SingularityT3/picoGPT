@@ -1,13 +1,44 @@
-use std::{fs, path::Path};
-use minbpe::{regex::GPT4_SPLIT_PATTERN, RegexTokenizerStruct, Saveable, Trainable};
+use std::{env, fs::{self, File}, io::Write, path::Path};
+use minbpe::{regex::GPT4_SPLIT_PATTERN, Loadable, RegexTokenizerStruct, RegexTokenizerTrait, Saveable, Trainable};
 
 fn main() {
-    let text = fs::read_to_string("input.txt").expect("file `input.txt`");
-    
-    let mut tokenizer = RegexTokenizerStruct::new(GPT4_SPLIT_PATTERN.to_string());
-    tokenizer.train(&text, 256 + 2000, true);
-    println!("Training complete.");
+    let args: Vec<String> = env::args().collect();
+    if args.len() < 4 {
+        println!("Expected `--train <input_path> <num_merges>` or `--encode <input_path> <model_path>`");
+        return;
+    }
+    let cmd = &args[1];
+    let input_path = &args[2];
+    let vocab_path = &args[3];
 
-    tokenizer.save(Path::new( "./" ), "tok2k");
-    println!("Model saved.");
+    let mut tokenizer = RegexTokenizerStruct::new(GPT4_SPLIT_PATTERN.to_string());
+    let text = fs::read_to_string(input_path).unwrap();
+
+    if cmd == "--train" {
+        let num_merges: u32 = vocab_path.parse().expect("valid positive integer");
+        tokenizer.train(&text, 256 + num_merges as i32, true);
+        println!("Training complete.");
+    
+        tokenizer.save(Path::new( "./" ), "tok");
+        println!("Model saved.");
+    } else if cmd == "--encode" {
+        tokenizer.load(Path::new(vocab_path));
+        println!("Model loaded.");
+
+        let encoded = tokenizer.encode(&text);
+        println!("Encoding done.");
+
+        let mut file = File::create(Path::new("encoded.bin")).unwrap();
+        
+        let bytes = unsafe {
+            std::slice::from_raw_parts(
+                encoded.as_ptr() as *const u8,
+                encoded.len() *std::mem::size_of::<i32>(),
+            )
+        };
+
+        file.write_all(bytes).unwrap();
+    } else {
+        println!("Invalid command!");
+    }
 }
