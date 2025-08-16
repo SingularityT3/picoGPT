@@ -30,8 +30,9 @@ class Trainer:
         self.test_loss_history = []
 
     def save(self, path: str) -> None:
-        torch.save(self.model.state_dict(), path + ".pth")
-        with open(path + "_stats.json", "w") as f:
+        torch.save(self.model.state_dict(), os.path.join(path, f"model_{self.iters}.pth"))
+        torch.save(self.model.state_dict(), os.path.join(path, f"model.pth"))
+        with open(os.path.join(path, "model_stats.json"), "w") as f:
             json.dump(
                 {
                     "iters": self.iters,
@@ -41,9 +42,11 @@ class Trainer:
                 f
             )
 
-    def load(self, path: str) -> None:
-        self.model.load_state_dict(torch.load(path + ".pth", map_location=self.device))
-        with open(path + "_stats.json", "r") as f:
+    def load(self, path: str, iters: int | None = None) -> None:
+        model_file = "model.pth" if iters is None else f"model_{iters}.pth"
+
+        self.model.load_state_dict(torch.load(os.path.join(path, model_file), map_location=self.device))
+        with open(os.path.join(path, "model_stats.json"), "r") as f:
             stats = json.load(f)
             self.iters = stats["iters"]
             self.train_loss_history = stats["train_loss_hist"]
@@ -123,7 +126,7 @@ class Trainer:
         plt.ylabel("Loss")
         plt.legend()
 
-        plt.savefig(out_path, dpi=300)
+        plt.savefig(os.path.join(out_path, "loss_history.png"), dpi=250)
 
 
 def load_data(path: str) -> str:
@@ -131,37 +134,42 @@ def load_data(path: str) -> str:
         data = f.read()
     return data
 
+TOKENIZER_PATH = "tokenizer/tok2k.model"
+DATASET_PATH = "dataset/great_books.txt"
+DATASET_ENCODED_PATH = "dataset/great_books.bin"
+MODEL_PATH = "models/great_books"
+
 
 if __name__ == "__main__":
     device = torch.accelerator.current_accelerator() if torch.accelerator.is_available() else torch.device("cpu")
     print("Using device:", device)
 
     print("Loading tokenizer")
-    tokenizer, vocab_len = model.load_tokenizer("tokenizer/tok2k.model")
+    tokenizer, vocab_len = model.load_tokenizer(TOKENIZER_PATH)
 
     print("Loading dataset")
-    if os.path.exists("input.bin"):
+    if os.path.exists(DATASET_ENCODED_PATH):
         print("Pre-encoded dataset found")
-        data = np.fromfile("input.bin", dtype=np.int32)
+        data = np.fromfile(DATASET_ENCODED_PATH, dtype=np.int32)
         data = torch.from_numpy(data).to(device).long()
     else:
-        data = load_data("input.txt")
+        data = load_data(DATASET_PATH)
 
         print("Encoding dataset")
         data = torch.tensor(tokenizer.encode(data, allowed_special="all"), device=device)
     print(f"Loaded {len(data)} tokens")
 
-    split_idx = int(0.96 * len(data))
+    split_idx = int(0.95 * len(data))
     train_data, test_data = data[:split_idx], data[split_idx:]
 
     pico_gpt = model.PicoGPT(
         tokenizer=tokenizer,
         vocab_size=vocab_len,
         d_model=512,
-        d_ff=1024,
+        d_ff=2048,
         n_heads=8,
-        num_blocks=2,
-        max_len=1000
+        num_blocks=4,
+        max_len=400
     ).to(device)
     print("\nModel Summary")
     summary(pico_gpt)
@@ -169,12 +177,12 @@ if __name__ == "__main__":
 
     trainer = Trainer(pico_gpt, train_data, test_data)
 
-    if os.path.exists("models/picoGPT.pth"):
-        trainer.load("models/picoGPT")
+    if os.path.exists(MODEL_PATH):
+        trainer.load(MODEL_PATH)
         print("Loaded existing model")
 
     print("Starting training")
-    trainer.train(2000, 64, 1, 120, 200)
+    trainer.train(4000, 64, 1, 100, 400)
 
-    trainer.save("models/picoGPT")
-    trainer.plot_loss("models/loss_history.png")
+    trainer.save(MODEL_PATH)
+    trainer.plot_loss(MODEL_PATH)

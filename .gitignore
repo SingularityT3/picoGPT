@@ -1,5 +1,4 @@
 models
 tokenizer
-input.txt
-input.bin
+dataset
 __pycache__
