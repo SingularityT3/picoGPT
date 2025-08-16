@@ -1,5 +1,6 @@
 use std::{env, fs::{self, File}, io::Write, path::Path};
-use minbpe::{regex::GPT4_SPLIT_PATTERN, Loadable, RegexTokenizerStruct, RegexTokenizerTrait, Saveable, Trainable};
+use indexmap::indexmap;
+use minbpe::{regex::GPT4_SPLIT_PATTERN, Loadable, RegexTokenizerStruct, RegexTokenizerTrait, Saveable, Tokenizer, Trainable};
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -24,13 +25,14 @@ fn main() {
         println!("Model saved.");
     } else if cmd == "--encode" {
         tokenizer.load(Path::new(vocab_path));
+        let vocab_size = tokenizer.vocab().len();
+        tokenizer.set_special_tokens(indexmap! {"<|endoftext|>".to_owned() => vocab_size as i32});
         println!("Model loaded.");
 
-        let encoded = tokenizer.encode(&text);
+        let encoded = tokenizer.encode_special(&text, minbpe::AllowedSpecial::All);
         println!("Encoding done.");
 
-        let mut file = File::create(Path::new("encoded.bin")).unwrap();
-        
+        let mut file = File::create(Path::new("encoded.bin")).unwrap();        
         let bytes = unsafe {
             std::slice::from_raw_parts(
                 encoded.as_ptr() as *const u8,
