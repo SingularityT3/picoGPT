@@ -13,6 +13,7 @@ fn main() {
 
     let mut tokenizer = RegexTokenizerStruct::new(GPT4_SPLIT_PATTERN.to_string());
     let text = fs::read_to_string(input_path).unwrap();
+    println!("Loaded input text");
 
     if cmd == "--train" {
         let num_merges: u32 = vocab_path.parse().expect("valid positive integer");
