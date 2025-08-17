@@ -14,22 +14,24 @@ import numpy as np
 DISP_INTERVAL = 200
 
 class Trainer:
-    def __init__(self, model: nn.Module, train_data: torch.Tensor, test_data: torch.Tensor) -> None:
+    def __init__(self, model: nn.Module, train_data: torch.Tensor, validation_data: torch.Tensor) -> None:
         self.model = model
         self.train_data = train_data
-        self.test_data = test_data
+        self.validation_data = validation_data
         self.device = next(self.model.parameters()).device
 
         self.loss_fn = nn.CrossEntropyLoss()
         self.optimizer = torch.optim.Adam(self.model.parameters(), lr=0.001)
         self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(self.optimizer)
-        self.scaler = torch.amp.grad_scaler.GradScaler(device) # type: ignore
+        self.scaler = torch.amp.grad_scaler.GradScaler(self.device) # type: ignore
 
         self.iters = 0
         self.train_loss_history = []
         self.test_loss_history = []
 
     def save(self, path: str) -> None:
+        if not os.path.exists(path):
+            os.mkdir(path)
         torch.save(self.model.state_dict(), os.path.join(path, f"model_{self.iters}.pth"))
         torch.save(self.model.state_dict(), os.path.join(path, f"model.pth"))
         with open(os.path.join(path, "model_stats.json"), "w") as f:
@@ -58,12 +60,12 @@ class Trainer:
         total_tokens = 0
 
         iter_step = context * batch_size
-        num_iters = (len(self.test_data) + iter_step - 1) // iter_step
-        last_idx = batch_size * (len(self.test_data) // batch_size)
+        num_iters = (len(self.validation_data) + iter_step - 1) // iter_step
+        last_idx = batch_size * (len(self.validation_data) // batch_size)
 
         with torch.no_grad():
             for i in range(num_iters):
-                seq = self.test_data[(i * iter_step):min((i + 1) * iter_step, last_idx)].reshape(batch_size, -1)
+                seq = self.validation_data[(i * iter_step):min((i + 1) * iter_step, last_idx)].reshape(batch_size, -1).to(self.device)
 
                 with torch.autocast(str(self.device)):
                     logits = self.model(seq[:, :-1])
@@ -87,8 +89,8 @@ class Trainer:
         pbar = tqdm.trange(1, iters * accum_steps + 1)
         for i in pbar:
             context = random.randint(min_ctx, max_ctx)
-            idx = torch.randint(0, last_idx, (batch_size,), device=device)
-            seq = torch.stack([self.train_data[x:x+context+1] for x in idx]).to(device)
+            idx = torch.randint(0, last_idx, (batch_size,), device=self.device)
+            seq = torch.stack([self.train_data[x:x+context+1] for x in idx]).to(self.device)
             
             with torch.autocast(str(self.device)):
                 logits = self.model(seq[:, :-1])
@@ -134,10 +136,11 @@ def load_data(path: str) -> str:
         data = f.read()
     return data
 
-TOKENIZER_PATH = "tokenizer/tok2k.model"
-DATASET_PATH = "dataset/great_books.txt"
-DATASET_ENCODED_PATH = "dataset/great_books.bin"
-MODEL_PATH = "models/great_books"
+
+TOKENIZER_PATH = "tokenizer/tok4k.model"
+DATASET_TRAIN_PATH = "dataset/tiny_stories/TinyStoriesV2-GPT4-train.bin"
+DATASET_VALIDATION_PATH = "dataset/tiny_stories/TinyStoriesV2-GPT4-valid.bin"
+MODEL_PATH = "models/tiny_stories"
 
 
 if __name__ == "__main__":
@@ -147,20 +150,15 @@ if __name__ == "__main__":
     print("Loading tokenizer")
     tokenizer, vocab_len = model.load_tokenizer(TOKENIZER_PATH)
 
-    print("Loading dataset")
-    if os.path.exists(DATASET_ENCODED_PATH):
-        print("Pre-encoded dataset found")
-        data = np.fromfile(DATASET_ENCODED_PATH, dtype=np.int32)
-        data = torch.from_numpy(data).to(device).long()
-    else:
-        data = load_data(DATASET_PATH)
+    print("Loading training dataset")
+    train_data = np.fromfile(DATASET_TRAIN_PATH, dtype=np.int32)
+    train_data = torch.from_numpy(train_data).long()
+    print(f"Loaded {len(train_data)} tokens")
 
-        print("Encoding dataset")
-        data = torch.tensor(tokenizer.encode(data, allowed_special="all"), device=device)
-    print(f"Loaded {len(data)} tokens")
-
-    split_idx = int(0.95 * len(data))
-    train_data, test_data = data[:split_idx], data[split_idx:]
+    print("Loading validation dataset")
+    validation_data = np.fromfile(DATASET_VALIDATION_PATH, dtype=np.int32)
+    validation_data = torch.from_numpy(validation_data).long()
+    print(f"Loaded {len(validation_data)} tokens")
 
     pico_gpt = model.PicoGPT(
         tokenizer=tokenizer,
@@ -175,14 +173,15 @@ if __name__ == "__main__":
     summary(pico_gpt)
     print()
 
-    trainer = Trainer(pico_gpt, train_data, test_data)
+    trainer = Trainer(pico_gpt, train_data, validation_data)
 
     if os.path.exists(MODEL_PATH):
         trainer.load(MODEL_PATH)
         print("Loaded existing model")
 
     print("Starting training")
-    trainer.train(4000, 64, 1, 100, 400)
+    for _ in range(10):
+        trainer.train(1000, 32, 2, 100, 400)
+        trainer.save(MODEL_PATH)
 
-    trainer.save(MODEL_PATH)
     trainer.plot_loss(MODEL_PATH)
