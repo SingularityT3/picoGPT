@@ -11,7 +11,7 @@ import tqdm
 import matplotlib.pyplot as plt
 import numpy as np
 
-DISP_INTERVAL = 200
+DISP_INTERVAL = 500
 
 class Trainer:
     def __init__(self, model: nn.Module, train_data: torch.Tensor, validation_data: torch.Tensor) -> None:
@@ -21,9 +21,9 @@ class Trainer:
         self.device = next(self.model.parameters()).device
 
         self.loss_fn = nn.CrossEntropyLoss()
-        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=0.001)
-        self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(self.optimizer)
-        self.scaler = torch.amp.grad_scaler.GradScaler(self.device) # type: ignore
+        self.optimizer = torch.optim.Adam(self.model.parameters(), lr=0.00005)
+        self.scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(self.optimizer, patience=0, min_lr=5e-5)
+        self.scaler = torch.amp.grad_scaler.GradScaler(str(self.device))
 
         self.iters = 0
         self.train_loss_history = []
@@ -166,8 +166,8 @@ if __name__ == "__main__":
         d_model=512,
         d_ff=2048,
         n_heads=8,
-        num_blocks=4,
-        max_len=400
+        num_blocks=8,
+        max_len=600
     ).to(device)
     print("\nModel Summary")
     summary(pico_gpt)
@@ -180,8 +180,8 @@ if __name__ == "__main__":
         print("Loaded existing model")
 
     print("Starting training")
-    for _ in range(10):
-        trainer.train(1000, 32, 2, 100, 400)
+    for _ in range(13):
+        trainer.train(1000, 16, 4, 150, 600)
         trainer.save(MODEL_PATH)
 
     trainer.plot_loss(MODEL_PATH)

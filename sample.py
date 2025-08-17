@@ -24,17 +24,10 @@ model = PicoGPT(
     d_model=512,
     d_ff=2048,
     n_heads=8,
-    num_blocks=4,
-    max_len=400
+    num_blocks=8,
+    max_len=600
 ).to(device)
 
 model.load_state_dict(torch.load(MODEL_PATH, map_location=device))
 
-prompt = input("Enter a prompt: ")
-max_tokens = input("Max tokens to sample[250]: ")
-try:
-    max_tokens = int(max_tokens)
-except ValueError:
-    max_tokens = 250
-
-model.sample(max_tokens, prompt)
+model.sample(500, "", temperature=0.7)
