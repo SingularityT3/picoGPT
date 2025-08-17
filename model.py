@@ -91,20 +91,18 @@ class Transformer(nn.Module):
 
 
 class PicoGPT(nn.Module):
-    def __init__(self, tokenizer: RegexTokenizer, vocab_size: int, d_model: int, d_ff: int, n_heads: int, num_blocks: int, max_len: int) -> None:
+    def __init__(self, tokenizer: RegexTokenizer, vocab_size: int, d_model: int, d_ff: int, n_heads: int, num_blocks: int, max_len: int, dropout: float = 0.2) -> None:
         super().__init__()
         self.tokenizer = tokenizer
 
         self.embedding = nn.Embedding(vocab_size, d_model)
-        self.transformer = Transformer(d_model, d_ff, n_heads, num_blocks, dropout=0.2, max_len=max_len)
+        self.transformer = Transformer(d_model, d_ff, n_heads, num_blocks, dropout, max_len=max_len)
         self.head = nn.Linear(d_model, vocab_size)
-
-        self.iters = nn.Parameter(torch.tensor(0), requires_grad=False)
 
     def forward(self, x):
         return self.head(self.transformer(self.embedding(x)))
 
-    def sample(self, n, prompt=""):
+    def sample(self, n, prompt="", temperature=0.8, top_p=0.9):
         self.eval()
         seq = "<|endoftext|>" if prompt == "" else prompt
         print(prompt, end="")
@@ -114,8 +112,16 @@ class PicoGPT(nn.Module):
                 encoded = torch.tensor(self.tokenizer.encode(seq, allowed_special="all"), dtype=torch.long, device=next(self.parameters()).device)
                 out = self(encoded.unsqueeze(0))[0, -1]
 
-            prob = F.softmax(out, dim=0)
-            idx = torch.multinomial(prob, 1).item()
+            prob = F.softmax(out / temperature, dim=0)
+            sorted_prob, sorted_idx = torch.sort(prob, descending=True)
+            cum_sum = torch.cumsum(sorted_prob, dim=0)
+            cutoff = cum_sum > top_p
+            cutoff[0] = False
+            sorted_prob[cutoff] = 0.0
+            prob = sorted_prob / sorted_prob.sum()
+
+            idx = torch.multinomial(prob, 1)
+            idx = sorted_idx[idx].item()
             ch = self.tokenizer.decode([idx])
             if ch == "<|endoftext|>": break
             print(ch, end="")
